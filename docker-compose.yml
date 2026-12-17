@@ -1,0 +1,25 @@
+services:
+  comfyui:
+    build:
+      context: .
+    image: comfyui:local
+    container_name: comfyui
+    restart: unless-stopped
+    ports:
+      - "${COMFYUI_PORT:-8188}:8188"
+    volumes:
+      - ./models:/app/models
+      - ./output:/app/output
+      - ./input:/app/input
+      - ./custom_nodes:/app/custom_nodes
+      - ./user:/app/user
+      # Create extra_model_paths.yaml first (copy from extra_model_paths.yaml.example), then enable:
+      # - ./extra_model_paths.yaml:/app/extra_model_paths.yaml:ro
+    shm_size: "4gb"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
