@@ -8,11 +8,20 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Use the Aliyun APT mirror for system packages: libvulkan1 for the bundled ANGLE/EGL libs used
-# by GLSL nodes, and build-essential for the C/C++ compiler Triton needs at runtime to compile
-# kernel launchers (otherwise workflows fail with "Failed to find C compiler").
+# by GLSL nodes, build-essential for the C/C++ compiler Triton needs at runtime to compile
+# kernel launchers, and X11/OpenGL/glib libraries required by opencv-python (custom nodes
+# such as VideoHelperSuite import cv2).
 RUN sed -i 's|http://deb.debian.org|https://mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
-    && apt-get install -y --no-install-recommends libvulkan1 build-essential \
+    && apt-get install -y --no-install-recommends \
+        libvulkan1 build-essential \
+        libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 \
+        libxcb1 libx11-6 libxfixes3 libxi6 libxrandr2 \
+        libxcursor1 libxinerama1 libxcomposite1 libxdamage1 libxtst6 \
+        libfontconfig1 libfreetype6 libdbus-1-3 libegl1 \
+        libxkbcommon0 libxkbcommon-x11-0 \
+        libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
+        libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
     && rm -rf /var/lib/apt/lists/*
 
 # Bootstrap uv from the Aliyun PyPI mirror; all project packages are managed by uv below.
@@ -40,8 +49,14 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && uv pip install -v -r requirements.txt \
     && echo "requirements install took $(( $(date +%s) - start ))s"
 
+COPY manager_requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    start=$(date +%s) \
+    && uv pip install -v -r manager_requirements.txt \
+    && echo "manager requirements install took $(( $(date +%s) - start ))s"
+
 COPY . .
 
 EXPOSE 8188
 
-CMD ["python", "main.py", "--listen", "0.0.0.0", "--port", "8188"]
+CMD ["python", "main.py", "--listen", "0.0.0.0", "--port", "8188", "--enable-manager"]
