@@ -71,6 +71,15 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && uv pip install -v -r custom_nodes_requirements.txt \
     && echo "custom node requirements install took $(( $(date +%s) - start ))s"
 
+# PyPI only ships sageattention 1.0.6, but KJNodes' MiniMax H3 memory-efficient patch needs the
+# 2.2.0 sageattention.core API. This prebuilt wheel matches Python 3.12, torch 2.14.1+cu130 and
+# carries sm_89/sm_120 kernels; custom_nodes are bind-mounted, so it must be baked into the image.
+COPY wheels/sageattention-2.2.0-cp312-cp312-linux_x86_64.whl /tmp/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    start=$(date +%s) \
+    && uv pip install -v --no-deps --force-reinstall /tmp/sageattention-2.2.0-cp312-cp312-linux_x86_64.whl \
+    && echo "sageattention install took $(( $(date +%s) - start ))s"
+
 COPY . .
 
 EXPOSE 8188

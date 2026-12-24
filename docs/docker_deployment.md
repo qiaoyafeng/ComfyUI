@@ -16,6 +16,7 @@
 | --- | --- |
 | `Dockerfile` | 基于 `python:3.12-slim-bookworm` 构建镜像，使用 uv 从阿里云镜像安装 PyTorch cu130 与项目依赖 |
 | `custom_nodes_requirements.txt` | 自定义节点的公共 Python 依赖清单，构建时预装进镜像，避免容器重建后依赖丢失 |
+| `wheels/` | 预编译的 Python wheel；目前存放与当前镜像 Python/Torch/CUDA 匹配的 SageAttention 2.2.0 wheel（PyPI 仅有 1.0.6，KJNodes 的 MiniMax H3 显存优化节点依赖 2.2.0 的 `sageattention.core`） |
 | `docker-compose.yml` | 定义 `comfyui` 服务、GPU 资源申请、端口映射与数据目录挂载 |
 | `.env.example` / `.env` | 环境变量模板 / 本地配置，当前用于设置宿主机端口 `COMFYUI_PORT` |
 | `.dockerignore` | 构建时排除 `.git`、`models/`、`output/`、`.env` 等无关或体积较大的文件 |
@@ -153,6 +154,7 @@ curl http://localhost:8188/system_stats
 - CUDA 用户态库由 PyTorch cu130 wheel 自带的 `nvidia-*` 包提供，容器运行时只需要 NVIDIA Container Toolkit 注入宿主机驱动，无需额外使用 CUDA 基础镜像。
 - 镜像额外安装了 `libvulkan1`（供 GLSL 节点使用的 ANGLE/EGL 库加载）与 `build-essential`（Triton 运行时需要 C/C++ 编译器即时编译 kernel launcher），这两类系统包在开头 apt 步骤中安装，安装前先将镜像内 APT 源切换为阿里云镜像（`https://mirrors.aliyun.com/debian`、`https://mirrors.aliyun.com/debian-security`）；`git`（ComfyUI-Manager 更新/克隆节点及 pip git 安装需要）与 `ffmpeg`（VideoHelperSuite、CodecOPSD 等视频节点需要）放在核心 Python 依赖之后的独立 apt 层，并使用 cache mount 复用 `.deb` 缓存。
 - `custom_nodes` 目录不进入镜像（被 `.dockerignore` 排除，运行时通过 bind mount 挂载），因此自定义节点的 Python 依赖由 `custom_nodes_requirements.txt` 在构建时预装进镜像；若服务器新增自定义节点并缺少依赖，把对应包加入该文件后重新构建即可。
+- SageAttention 2.2.0 未发布到 PyPI，`wheels/sageattention-2.2.0-cp312-cp312-linux_x86_64.whl` 是针对本镜像环境（Python 3.12、`torch 2.14.1+cu130`、Debian bookworm、含 sm_89/sm_120 kernel）的预编译 wheel，在自定义节点依赖之后以 `--no-deps --force-reinstall` 安装；升级 Python 或 PyTorch 版本时需同步更换匹配的 wheel，否则会因扩展 ABI 或架构不匹配导致 `sageattention.core` 导入失败。
 - 源码打包进镜像，因此修改源码或 `requirements.txt` 后需要重新执行 `docker compose build`。
 
 ### 为什么使用 `python:3.12-slim-bookworm` 而不是 `pytorch/pytorch` 镜像
