@@ -15,6 +15,7 @@
 | 文件 | 说明 |
 | --- | --- |
 | `Dockerfile` | 基于 `python:3.12-slim-bookworm` 构建镜像，使用 uv 从阿里云镜像安装 PyTorch cu130 与项目依赖 |
+| `custom_nodes_requirements.txt` | 自定义节点的公共 Python 依赖清单，构建时预装进镜像，避免容器重建后依赖丢失 |
 | `docker-compose.yml` | 定义 `comfyui` 服务、GPU 资源申请、端口映射与数据目录挂载 |
 | `.env.example` / `.env` | 环境变量模板 / 本地配置，当前用于设置宿主机端口 `COMFYUI_PORT` |
 | `.dockerignore` | 构建时排除 `.git`、`models/`、`output/`、`.env` 等无关或体积较大的文件 |
@@ -148,9 +149,10 @@ curl http://localhost:8188/system_stats
 - Python 包由 `uv` 管理：通过阿里云 PyPI 镜像（`https://mirrors.aliyun.com/pypi/simple/`）引导安装 uv 并安装 `requirements.txt`；PyTorch cu130 通过 `uv pip install "torch==2.14.1+cu130" "torchvision==0.29.1+cu130" --find-links https://mirrors.aliyun.com/pytorch-wheels/cu130/` 从阿里云 pytorch-wheels 镜像安装。
 - 固定 `torch` / `torchvision` 版本是为了确保选中 `+cu130` wheel：阿里云 PyPI 上的普通 `torch` 版本可能比 pytorch-wheels 镜像同步的 `+cu130` 版本更新，不固定版本会优先解析到普通版本。ComfyUI 核心不依赖 `torchaudio`，因此不再安装。`UV_HTTP_TIMEOUT=600` 用于避免下载大体积 wheel 时因默认 30 秒超时失败；如需升级 PyTorch，请同步修改 `Dockerfile` 中的版本号。
 - 阿里云 PyPI 镜像个别固定版本会滞后于上游（目前为 `comfyui-workflow-templates==0.11.138` 及其部分媒体子包），因此仅该包在安装时额外使用清华镜像与官方 PyPI 作为回退源（`--index-strategy unsafe-best-match`），其余依赖仍全部来自阿里云镜像。待阿里云同步后，可去掉该单独安装步骤。
-- 每个安装步骤在同一层内清理 uv 缓存，依赖层可被 Docker 构建缓存复用；仅修改源码时重新构建不会重装依赖。
+- 各安装步骤通过 BuildKit cache mount 复用 `/root/.cache/uv` 中的 wheel 缓存，依赖层按变更频率排列（PyTorch → 核心依赖 → Manager → 系统工具 → 自定义节点依赖）；`COPY . .` 位于所有依赖层之后，仅修改源码不会重装依赖，修改靠后的依赖层也不会触发 PyTorch 重新下载。
 - CUDA 用户态库由 PyTorch cu130 wheel 自带的 `nvidia-*` 包提供，容器运行时只需要 NVIDIA Container Toolkit 注入宿主机驱动，无需额外使用 CUDA 基础镜像。
-- 镜像额外安装了 `libvulkan1`（供 GLSL 节点使用的 ANGLE/EGL 库加载）与 `build-essential`（Triton 运行时需要 C/C++ 编译器即时编译 kernel launcher）；这两类系统包在同一个 apt 步骤中安装，安装前先将镜像内 APT 源切换为阿里云镜像（`https://mirrors.aliyun.com/debian`、`https://mirrors.aliyun.com/debian-security`）。
+- 镜像额外安装了 `libvulkan1`（供 GLSL 节点使用的 ANGLE/EGL 库加载）与 `build-essential`（Triton 运行时需要 C/C++ 编译器即时编译 kernel launcher），这两类系统包在开头 apt 步骤中安装，安装前先将镜像内 APT 源切换为阿里云镜像（`https://mirrors.aliyun.com/debian`、`https://mirrors.aliyun.com/debian-security`）；`git`（ComfyUI-Manager 更新/克隆节点及 pip git 安装需要）与 `ffmpeg`（VideoHelperSuite、CodecOPSD 等视频节点需要）放在核心 Python 依赖之后的独立 apt 层，并使用 cache mount 复用 `.deb` 缓存。
+- `custom_nodes` 目录不进入镜像（被 `.dockerignore` 排除，运行时通过 bind mount 挂载），因此自定义节点的 Python 依赖由 `custom_nodes_requirements.txt` 在构建时预装进镜像；若服务器新增自定义节点并缺少依赖，把对应包加入该文件后重新构建即可。
 - 源码打包进镜像，因此修改源码或 `requirements.txt` 后需要重新执行 `docker compose build`。
 
 ### 为什么使用 `python:3.12-slim-bookworm` 而不是 `pytorch/pytorch` 镜像
@@ -171,6 +173,14 @@ curl http://localhost:8188/system_stats
 ### 端口被占用或需要修改端口
 
 修改 `.env` 中的 `COMFYUI_PORT`（例如改为 `18188`），然后执行 `docker compose up -d`，访问 `http://localhost:18188`。可用 `docker compose config` 查看解析后的端口映射。
+
+### 修改 Dockerfile 后重新构建很慢，之前下载过的包又下载
+
+- Docker 层缓存按指令链匹配：修改 Dockerfile 中某条指令后，该指令及**之后所有层**都会失效。此前 `git`/`ffmpeg` 被加在开头 apt 层，导致 PyTorch、requirements 等所有下游层一起重建；现在这两个系统包已移到核心 Python 依赖之后的独立层，后续增删自定义节点依赖只重建末尾几层。
+- `uv` 的下载缓存依赖 BuildKit 的 `--mount=type=cache` 才能跨构建复用：确认构建日志是 BuildKit 格式（`[+] Building ...`），不要用 `--no-cache`；执行过 `docker builder prune`、Docker Desktop 清理构建缓存、切换 Docker 守护进程或换机器构建都会使缓存失效。
+- apt 下载的 `.deb` 由系统工具层的 cache mount 缓存；之前开头的 apt 层没有缓存挂载，该层失效时 apt 包会重新下载。
+- 修改 `.env`、`docker-compose.yml` 或源码文件不会触发依赖层重建，只有 Dockerfile 指令和被 `COPY` 的文件（如 `requirements.txt`、`custom_nodes_requirements.txt`）内容变化才会。
+- 如果本机已经有改动前构建好的镜像，又不想重新下载 PyTorch，可基于旧镜像做一次临时增量构建（新建一个 `FROM comfyui:local` 的临时 Dockerfile，只追加新增的 apt 安装与 `uv pip install -r custom_nodes_requirements.txt`），完成后 `docker compose up -d --no-build` 即可。
 
 ### 首次构建耗时较长或磁盘占用较大
 

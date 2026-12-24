@@ -1,0 +1,16 @@
+# Python dependencies for the custom nodes mounted into /app/custom_nodes at runtime.
+# They are installed into the image because custom_nodes/ is excluded from the build context,
+# so packages installed inside a running container are lost when the container is recreated.
+accelerate
+argostranslate
+deep-translator
+diffusers
+gguf
+googletrans-py
+hydra-core
+imageio-ffmpeg
+librosa
+matplotlib
+onnxruntime
+opencv-python-headless
+segment-anything

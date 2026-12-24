@@ -55,6 +55,22 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     && uv pip install -v -r manager_requirements.txt \
     && echo "manager requirements install took $(( $(date +%s) - start ))s"
 
+# Keep system tools needed by custom nodes and ComfyUI-Manager in a late layer so future
+# package changes do not invalidate the PyTorch and Python dependency layers above.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends git ffmpeg
+
+# Custom nodes are bind-mounted at runtime, so their Python dependencies are baked into the
+# image here to survive image rebuilds and container recreation.
+COPY custom_nodes_requirements.txt ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    start=$(date +%s) \
+    && uv pip install -v -r custom_nodes_requirements.txt \
+    && echo "custom node requirements install took $(( $(date +%s) - start ))s"
+
 COPY . .
 
 EXPOSE 8188
