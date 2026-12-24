@@ -5,6 +5,7 @@ services:
     image: comfyui:local
     container_name: comfyui
     restart: unless-stopped
+    command: python main.py --listen 0.0.0.0 --port 8188 --enable-manager ${COMFYUI_ARGS:-}
     ports:
       - "${COMFYUI_PORT:-8188}:8188"
     volumes:
