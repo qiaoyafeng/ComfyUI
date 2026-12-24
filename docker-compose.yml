@@ -13,6 +13,7 @@ services:
       - ./input:/app/input
       - ./custom_nodes:/app/custom_nodes
       - ./user:/app/user
+      - ./previews:/app/previews
       # Create extra_model_paths.yaml first (copy from extra_model_paths.yaml.example), then enable:
       # - ./extra_model_paths.yaml:/app/extra_model_paths.yaml:ro
     shm_size: "4gb"
